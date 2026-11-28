@@ -15,7 +15,7 @@ data class TrailPoint(
     val lastSeenMs: Long
 ) {
     val dwellMinutes: Double
-        get() = ((lastSeenMs - firstSeenMs).coerceAtLeast(0L)) / 60000.0
+        get() = maxOf(2.0, ((lastSeenMs - firstSeenMs).coerceAtLeast(0L)) / 60000.0)
 }
 
 class LocationDatabase(context: Context) :
@@ -44,7 +44,9 @@ class LocationDatabase(context: Context) :
         if (last != null) {
             val results = FloatArray(1)
             Location.distanceBetween(last.latitude, last.longitude, lat, lon, results)
-            if (results[0] <= 25f) {
+            val gapMs = nowMs - last.lastSeenMs
+            // Merge consecutive stationary fixes within 25m and within 20 mins
+            if (results[0] <= 25f && gapMs <= 20 * 60_000L) {
                 val cv = ContentValues().apply {
                     put("last_seen_ms", nowMs)
                 }
@@ -88,12 +90,20 @@ class LocationDatabase(context: Context) :
     }
 
     @Synchronized
-    fun getAllPoints(): List<TrailPoint> {
+    fun getPointsSince(sinceMs: Long): List<TrailPoint> {
         val out = mutableListOf<TrailPoint>()
-        readableDatabase.rawQuery(
-            "SELECT id, latitude, longitude, accuracy, first_seen_ms, last_seen_ms FROM trail_points ORDER BY id ASC",
-            null
-        ).use { c ->
+        val cursor = if (sinceMs <= 0L) {
+            readableDatabase.rawQuery(
+                "SELECT id, latitude, longitude, accuracy, first_seen_ms, last_seen_ms FROM trail_points ORDER BY id ASC",
+                null
+            )
+        } else {
+            readableDatabase.rawQuery(
+                "SELECT id, latitude, longitude, accuracy, first_seen_ms, last_seen_ms FROM trail_points WHERE last_seen_ms >= ? ORDER BY id ASC",
+                arrayOf(sinceMs.toString())
+            )
+        }
+        cursor.use { c ->
             while (c.moveToNext()) {
                 out.add(
                     TrailPoint(

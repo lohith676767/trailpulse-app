@@ -1,24 +1,18 @@
-# TrailPulse — Build `.apk` via GitHub Actions (No Android Studio Needed)
+# TrailPulse v1.1 — Build `.apk` via GitHub Actions
 
-## How to Build Your `.apk` on GitHub
-1. Create a new repository on [GitHub](https://github.com/new) (e.g., `trailpulse-app`).
-2. Extract `TrailPulse_Android_Project.zip` and push/upload everything **inside** the `TrailPulseApp/` folder to the root of your repo (make sure `.github/workflows/build-apk.yml`, `app/`, `build.gradle.kts`, and `settings.gradle.kts` are at the repository root).
+## What's New in v1.1
+- **6-Tier Logarithmic Dwell-Time Color Scale**: Blue (`<15m`) -> Teal (`15m–1h`) -> Green (`1–4h`) -> Amber (`4–12h`) -> Orange (`12–48h`) -> Deep Red (`48h+`).
+- **Repeat-Visit Place Clustering (`40m`)**: Groups return visits to the same location and scales circle size by visit count, showing Total Time, Visit Count, and Average Stay on tap.
+- **Route Frequency Lines**: Splits chronological trips at 30-min gaps and alpha-blends polylines so daily commute corridors automatically appear darker than one-off trips.
+- **Time-Window Tabs (`Today` | `7D` | `30D` | `All`)**: Switch between today's exact path and multi-day/all-time habits.
+- **In-Place Upgrade**: Keeps the same package ID (`com.trailpulse.tracker`) and SQLite schema so installing over v1.0 preserves your logged history.
+
+## How to Update Your GitHub Repo
+1. Extract `TrailPulse_Android_Project.zip` and overwrite the files in your local GitHub repo folder.
+2. Push to `main`:
    ```bash
-   cd TrailPulseApp
-   git init
    git add .
-   git commit -m "Initial TrailPulse Android app"
-   git branch -M main
-   git remote add origin https://github.com/<YOUR_USERNAME>/trailpulse-app.git
-   git push -u origin main
+   git commit -m "Log scale, repeat visits, and time filters"
+   git push
    ```
-3. Open your repository on GitHub and click the **Actions** tab.
-4. Wait ~2 minutes for **Build TrailPulse APK** to turn green.
-5. Click the completed run, scroll to **Artifacts**, and download **TrailPulse-debug-apk** (unzip it to get `app-debug.apk`).
-6. Transfer `app-debug.apk` to your Android phone and install it (enable *Install unknown apps* if prompted).
-
-## App Features
-- **One-Time Startup Permissions**: Prompts once on first launch for Precise Location, Background Location (*Allow all the time*), and Notifications.
-- **2-Minute Background GPS Wakeup**: Foreground service (`LocationTrackingService`) with partial `WakeLock` and high-accuracy `FusedLocationProviderClient` every 120 seconds, auto-resuming after reboot.
-- **Dwell-Time Color Scale**: Clusters stationary fixes within 25m and colors stops from Blue (<5m) -> Teal (15m) -> Amber (30m) -> Orange (45m) -> Red (60m+) on an OpenStreetMap overlay (no API key required).
-- **Freeze & Stop Anytime**: Freeze your current location or stop/restart tracking anytime in-app or from the persistent notification.
+3. Download the new `TrailPulse-debug-apk` from the **Actions** tab and install `app-debug.apk` directly over your existing app.

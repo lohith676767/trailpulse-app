@@ -21,13 +21,19 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ln
 
 class MainActivity : AppCompatActivity() {
 
+    private enum class TimeRange { TODAY, DAYS_7, DAYS_30, ALL }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: LocationDatabase
+    private var selectedRange = TimeRange.TODAY
+    private var hasCenteredOnce = false
 
     private val trailReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -80,10 +86,21 @@ class MainActivity : AppCompatActivity() {
     private fun setupMap() {
         binding.mapView.setTileSource(TileSourceFactory.MAPNIK)
         binding.mapView.setMultiTouchControls(true)
-        binding.mapView.controller.setZoom(16.0)
+        binding.mapView.controller.setZoom(15.0)
     }
 
     private fun setupControls() {
+        binding.rangeToggleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            selectedRange = when (checkedId) {
+                R.id.btnRangeToday -> TimeRange.TODAY
+                R.id.btnRange7d -> TimeRange.DAYS_7
+                R.id.btnRange30d -> TimeRange.DAYS_30
+                else -> TimeRange.ALL
+            }
+            renderTrail()
+        }
+
         binding.btnFreeze.setOnClickListener {
             val nextFrozen = !Prefs.isFrozen(this)
             if (nextFrozen) {
@@ -149,46 +166,81 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun cutoffForRange(range: TimeRange): Long {
+        val now = System.currentTimeMillis()
+        return when (range) {
+            TimeRange.TODAY -> Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            TimeRange.DAYS_7 -> now - 7L * 24 * 60 * 60_000L
+            TimeRange.DAYS_30 -> now - 30L * 24 * 60 * 60_000L
+            TimeRange.ALL -> 0L
+        }
+    }
+
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun renderTrail() {
-        val points = db.getAllPoints()
-        binding.tvStats.text = "${points.size} stops"
+        val points = db.getPointsSince(cutoffForRange(selectedRange))
+        val places = PlaceClusterer.clusterPlaces(points)
+        val totalMin = places.sumOf { it.totalMinutes }
+        binding.tvStats.text = if (places.isEmpty()) {
+            "0 places"
+        } else {
+            "${places.size} places • ${ColorScale.formatDuration(totalMin)}"
+        }
+
         binding.mapView.overlays.clear()
         if (points.isEmpty()) {
             binding.mapView.invalidate()
             return
         }
 
-        val line = Polyline().apply {
-            outlinePaint.color = Color.parseColor("#455A64")
-            outlinePaint.strokeWidth = 8f
-            setPoints(points.map { GeoPoint(it.latitude, it.longitude) })
+        // Draw semi-transparent trip lines so frequent commute corridors stack darker
+        val trips = PlaceClusterer.splitIntoTrips(points)
+        for (trip in trips) {
+            val line = Polyline().apply {
+                outlinePaint.color = Color.argb(95, 38, 50, 56)
+                outlinePaint.strokeWidth = 7f
+                setPoints(trip.map { GeoPoint(it.latitude, it.longitude) })
+            }
+            binding.mapView.overlays.add(line)
         }
-        binding.mapView.overlays.add(line)
 
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        points.forEach { pt ->
-            val color = ColorScale.colorForDwellMinutes(pt.dwellMinutes)
+        // Draw clustered places: color = log dwell time, size = repeat visit count
+        val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+        places.sortedBy { it.totalMinutes }.forEach { place ->
+            val color = ColorScale.colorForDwellMinutes(place.totalMinutes)
+            val diameterDp = (13f + (ln(place.visitCount.toDouble()).toFloat() * 5.5f)).coerceAtMost(30f)
+            val sizePx = dp(diameterDp)
             val dot = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setSize(34, 34)
+                setSize(sizePx, sizePx)
                 setColor(color)
-                setStroke(4, Color.WHITE)
+                setStroke(dp(2f), Color.WHITE)
             }
+            val visitLabel = if (place.visitCount == 1) "1 visit" else "${place.visitCount} visits"
             val marker = Marker(binding.mapView).apply {
-                position = GeoPoint(pt.latitude, pt.longitude)
+                position = GeoPoint(place.latitude, place.longitude)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 icon = dot
-                title = String.format(Locale.US, "Spent %.1f min", pt.dwellMinutes)
-                snippet = "${fmt.format(Date(pt.firstSeenMs))} - ${fmt.format(Date(pt.lastSeenMs))} (±${pt.accuracy.toInt()}m)"
+                title = "${ColorScale.formatDuration(place.totalMinutes)} • $visitLabel"
+                snippet = "Avg ${ColorScale.formatDuration(place.avgMinutesPerVisit)}/visit • Last: ${fmt.format(Date(place.lastSeenMs))} (±${place.bestAccuracy.toInt()}m)"
             }
             binding.mapView.overlays.add(marker)
         }
 
-        val focus = if (Prefs.isFrozen(this)) {
-            Prefs.getFrozenCoords(this)?.let { GeoPoint(it.first, it.second) }
-        } else null
-        val target = focus ?: GeoPoint(points.last().latitude, points.last().longitude)
-        binding.mapView.controller.animateTo(target)
+        if (!hasCenteredOnce) {
+            val focus = if (Prefs.isFrozen(this)) {
+                Prefs.getFrozenCoords(this)?.let { GeoPoint(it.first, it.second) }
+            } else null
+            val target = focus ?: GeoPoint(points.last().latitude, points.last().longitude)
+            binding.mapView.controller.animateTo(target)
+            hasCenteredOnce = true
+        }
         binding.mapView.invalidate()
     }
 
