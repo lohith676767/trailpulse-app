@@ -11,11 +11,23 @@ android {
         applicationId = "com.trailpulse.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("trailpulse-debug.jks")
+            storePassword = "android"
+            keyAlias = "trailpulse"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

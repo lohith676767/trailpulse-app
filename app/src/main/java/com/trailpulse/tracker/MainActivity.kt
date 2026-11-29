@@ -11,9 +11,12 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.widget.EditText
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.trailpulse.tracker.databinding.ActivityMainBinding
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -34,9 +37,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var db: LocationDatabase
     private var selectedRange = TimeRange.TODAY
     private var hasCenteredOnce = false
+    private var renderVersion = 0
 
     private val trailReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            updateUiState()
             renderTrail()
         }
     }
@@ -62,6 +67,16 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) {
         completeOnboardingAndStart()
+    }
+
+    private val importCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val count = LogExporter.importCsv(this, uri, db)
+            Toast.makeText(this, "Imported $count trail records", Toast.LENGTH_LONG).show()
+            renderTrail()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +113,15 @@ class MainActivity : AppCompatActivity() {
                 R.id.btnRange30d -> TimeRange.DAYS_30
                 else -> TimeRange.ALL
             }
+            renderTrail()
+        }
+
+        binding.btnLog.setOnClickListener { showTimelineLogDialog() }
+
+        binding.btnSnapRoads.setOnClickListener {
+            val next = !Prefs.isSnapRoadsEnabled(this)
+            Prefs.setSnapRoadsEnabled(this, next)
+            updateUiState()
             renderTrail()
         }
 
@@ -154,12 +178,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateUiState() {
         val tracking = Prefs.isTrackingEnabled(this)
         val frozen = Prefs.isFrozen(this)
+        val snap = Prefs.isSnapRoadsEnabled(this)
         binding.tvStatus.text = when {
             !tracking -> "Tracking Stopped"
             frozen -> "Location Frozen (Paused)"
-            else -> "Tracking Active (Every 2 min)"
+            else -> "Active • ${Prefs.getModeLabel(this)}"
         }
-        binding.btnFreeze.text = if (frozen) "Unfreeze Location" else "Freeze Location"
+        binding.btnSnapRoads.text = if (snap) "Snap Roads: ON" else "Snap Roads: OFF"
+        binding.btnFreeze.text = if (frozen) "Unfreeze" else "Freeze"
         binding.btnToggleTracking.text = if (tracking) "Stop Tracking" else "Start Tracking"
         binding.btnToggleTracking.backgroundTintList = ColorStateList.valueOf(
             Color.parseColor(if (tracking) "#D32F2F" else "#2E7D32")
@@ -184,35 +210,64 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun renderTrail() {
+        val myVersion = ++renderVersion
         val points = db.getPointsSince(cutoffForRange(selectedRange))
-        val places = PlaceClusterer.clusterPlaces(points)
-        val totalMin = places.sumOf { it.totalMinutes }
-        binding.tvStats.text = if (places.isEmpty()) {
-            "0 places"
+        val namedPlaces = db.getAllNamedPlaces()
+        val stops = PlaceClusterer.clusterStops(points, namedPlaces, db)
+        val totalMin = stops.sumOf { it.totalMinutes }
+
+        binding.tvStats.text = if (stops.isEmpty()) {
+            "0 stops"
         } else {
-            "${places.size} places • ${ColorScale.formatDuration(totalMin)}"
+            "${stops.size} stops • ${ColorScale.formatDuration(totalMin)}"
         }
 
+        val trips = PlaceClusterer.splitIntoTrips(points)
+        val snapRoads = Prefs.isSnapRoadsEnabled(this)
+
+        if (!snapRoads || trips.isEmpty()) {
+            val rawGeos = trips.map { trip -> trip.map { GeoPoint(it.latitude, it.longitude) } }
+            drawMapOverlays(points, rawGeos, stops)
+        } else {
+            // Draw raw immediately, then replace with road-snapped paths asynchronously
+            val rawGeos = trips.map { trip -> trip.map { GeoPoint(it.latitude, it.longitude) } }
+            drawMapOverlays(points, rawGeos, stops)
+            Thread {
+                val snappedGeos = trips.map { trip -> RoadSnapper.snapTrip(trip) }
+                runOnUiThread {
+                    if (myVersion == renderVersion) {
+                        drawMapOverlays(points, snappedGeos, stops)
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private fun drawMapOverlays(
+        points: List<TrailPoint>,
+        tripPolylines: List<List<GeoPoint>>,
+        stops: List<ClusteredPlace>
+    ) {
         binding.mapView.overlays.clear()
         if (points.isEmpty()) {
             binding.mapView.invalidate()
             return
         }
 
-        // Draw semi-transparent trip lines so frequent commute corridors stack darker
-        val trips = PlaceClusterer.splitIntoTrips(points)
-        for (trip in trips) {
+        // 1. Transit trail polylines (alpha-blended so repeated routes stack darker)
+        for (geoPts in tripPolylines) {
+            if (geoPts.size < 2) continue
             val line = Polyline().apply {
-                outlinePaint.color = Color.argb(95, 38, 50, 56)
+                outlinePaint.color = Color.argb(105, 30, 64, 175)
                 outlinePaint.strokeWidth = 7f
-                setPoints(trip.map { GeoPoint(it.latitude, it.longitude) })
+                setPoints(geoPts)
             }
             binding.mapView.overlays.add(line)
         }
 
-        // Draw clustered places: color = log dwell time, size = repeat visit count
+        // 2. Stop-only place bubbles (color = log dwell time, size = repeat visits)
         val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-        places.sortedBy { it.totalMinutes }.forEach { place ->
+        stops.sortedBy { it.totalMinutes }.forEach { place ->
             val color = ColorScale.colorForDwellMinutes(place.totalMinutes)
             val diameterDp = (13f + (ln(place.visitCount.toDouble()).toFloat() * 5.5f)).coerceAtMost(30f)
             val sizePx = dp(diameterDp)
@@ -223,12 +278,21 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(2f), Color.WHITE)
             }
             val visitLabel = if (place.visitCount == 1) "1 visit" else "${place.visitCount} visits"
+            val namePrefix = if (!place.label.isNullOrBlank()) "${place.label} • " else ""
             val marker = Marker(binding.mapView).apply {
                 position = GeoPoint(place.latitude, place.longitude)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 icon = dot
-                title = "${ColorScale.formatDuration(place.totalMinutes)} • $visitLabel"
+                title = "$namePrefix${ColorScale.formatDuration(place.totalMinutes)} ($visitLabel)"
                 snippet = "Avg ${ColorScale.formatDuration(place.avgMinutesPerVisit)}/visit • Last: ${fmt.format(Date(place.lastSeenMs))} (±${place.bestAccuracy.toInt()}m)"
+                setOnMarkerClickListener { m, _ ->
+                    if (m.isInfoWindowShown) {
+                        showNamePlaceDialog(place)
+                    } else {
+                        m.showInfoWindow()
+                    }
+                    true
+                }
             }
             binding.mapView.overlays.add(marker)
         }
@@ -244,6 +308,75 @@ class MainActivity : AppCompatActivity() {
         binding.mapView.invalidate()
     }
 
+    private fun showNamePlaceDialog(place: ClusteredPlace) {
+        val input = EditText(this).apply {
+            hint = "e.g., Home, College, T. Nagar, PVR"
+            setText(place.label ?: "")
+            setPadding(48, 32, 48, 32)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Name This Place")
+            .setMessage(
+                String.format(
+                    Locale.US,
+                    "%.5f, %.5f • %s total",
+                    place.latitude,
+                    place.longitude,
+                    ColorScale.formatDuration(place.totalMinutes)
+                )
+            )
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    db.savePlaceName(name, place.latitude, place.longitude)
+                    renderTrail()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTimelineLogDialog() {
+        val points = db.getPointsSince(cutoffForRange(selectedRange))
+        val named = db.getAllNamedPlaces()
+        val entries = PlaceClusterer.buildTimeline(points, named, db)
+        val dayFmt = SimpleDateFormat("MMM d", Locale.getDefault())
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+        val items = if (entries.isEmpty()) {
+            arrayOf("No records in this time range yet.")
+        } else {
+            entries.map { e ->
+                val day = dayFmt.format(Date(e.startMs))
+                val range = "${timeFmt.format(Date(e.startMs))}–${timeFmt.format(Date(e.endMs))}"
+                val dur = ColorScale.formatDuration(e.durationMin)
+                if (e.isStop) {
+                    val where = e.label ?: String.format(Locale.US, "%.4f, %.4f", e.latitude, e.longitude)
+                    "📍 $day • $range ($dur)\n     $where"
+                } else {
+                    String.format(Locale.US, "🚌 %s • %s (%s)\n     Transit • %.1f km", day, range, dur, e.distanceKm)
+                }
+            }.toTypedArray()
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Timestamped Trail Log (${entries.size})")
+            .setItems(items, null)
+            .setPositiveButton("Export CSV") { _, _ ->
+                val file = LogExporter.exportCsv(this, db)
+                Toast.makeText(this, "Saved to Downloads/$file", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("Export GPX") { _, _ ->
+                val file = LogExporter.exportGpx(this, db)
+                Toast.makeText(this, "Saved to Downloads/$file", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Import CSV") { _, _ ->
+                importCsvLauncher.launch(arrayOf("text/*", "*/*"))
+            }
+            .show()
+    }
+
     override fun onResume() {
         super.onResume()
         binding.mapView.onResume()
@@ -253,6 +386,7 @@ class MainActivity : AppCompatActivity() {
             IntentFilter(LocationTrackingService.ACTION_TRAIL_UPDATED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        updateUiState()
         renderTrail()
     }
 

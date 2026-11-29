@@ -9,6 +9,8 @@ object Prefs {
     private const val KEY_FROZEN = "location_frozen"
     private const val KEY_FROZEN_LAT = "frozen_lat"
     private const val KEY_FROZEN_LON = "frozen_lon"
+    private const val KEY_SNAP_ROADS = "snap_roads"
+    private const val KEY_MODE_LABEL = "mode_label"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -17,6 +19,12 @@ object Prefs {
 
     fun isTrackingEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_TRACKING, true)
     fun setTrackingEnabled(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_TRACKING, v).apply()
+
+    fun isSnapRoadsEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SNAP_ROADS, false)
+    fun setSnapRoadsEnabled(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_SNAP_ROADS, v).apply()
+
+    fun getModeLabel(ctx: Context): String = sp(ctx).getString(KEY_MODE_LABEL, "Still • 2m") ?: "Still • 2m"
+    fun setModeLabel(ctx: Context, label: String) = sp(ctx).edit().putString(KEY_MODE_LABEL, label).apply()
 
     fun isFrozen(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FROZEN, false)
     fun setFrozen(ctx: Context, frozen: Boolean, lat: Double? = null, lon: Double? = null) {

@@ -43,7 +43,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Tracking Active (Every 2 min)"
+                    android:text="Active • Adaptive (2m)"
                     android:textColor="#111827"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -52,9 +52,9 @@
                     android:id="@+id/tvStats"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="0 places"
+                    android:text="0 stops"
                     android:textColor="#4B5563"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <!-- Time-Window Switcher -->
@@ -198,7 +198,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Color = total time • Circle size = repeat visits • Line darkness = route frequency"
+                android:text="Tap any bubble to name place • Bubbles = stops ≥3m • Lines = transit"
                 android:textColor="#6B7280"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -220,26 +220,65 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:padding="10dp">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnFreeze"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp"
+            <!-- Row 1: Log + Snap Roads -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="Freeze Location" />
+                android:layout_marginBottom="6dp"
+                android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnToggleTracking"
-                android:layout_width="0dp"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLog"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Timeline Log &amp; Export"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSnapRoads"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Snap Roads: OFF"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Row 2: Freeze + Stop/Start -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:backgroundTint="#D32F2F"
-                android:text="Stop Tracking" />
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFreeze"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Freeze" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToggleTracking"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#D32F2F"
+                    android:text="Stop Tracking" />
+            </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
