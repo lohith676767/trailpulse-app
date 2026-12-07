@@ -236,18 +236,19 @@ object PlaceClusterer {
 
         var prevPoint: TrailPoint? = null
         for (pt in points) {
-            if (prevPoint != null && (pt.firstSeenMs - prevPoint.lastSeenMs) > TRIP_GAP_MS) {
+            val prev = prevPoint
+            if (prev != null && (pt.firstSeenMs - prev.lastSeenMs) > TRIP_GAP_MS) {
                 flushTransit()
-                Location.distanceBetween(prevPoint.latitude, prevPoint.longitude, pt.latitude, pt.longitude, dist)
+                Location.distanceBetween(prev.latitude, prev.longitude, pt.latitude, pt.longitude, dist)
                 if (dist[0] >= JUMP_MIN_DISTANCE_M) {
-                    val hadPower = powerEvents.any { it.timestampMs in prevPoint!!.lastSeenMs..pt.firstSeenMs }
+                    val hadPower = powerEvents.any { it.timestampMs in prev.lastSeenMs..pt.firstSeenMs }
                     entries.add(
                         TimelineEntry(
                             isStop = false,
                             isGap = true,
-                            startMs = prevPoint.lastSeenMs,
+                            startMs = prev.lastSeenMs,
                             endMs = pt.firstSeenMs,
-                            durationMin = (pt.firstSeenMs - prevPoint.lastSeenMs) / 60000.0,
+                            durationMin = (pt.firstSeenMs - prev.lastSeenMs) / 60000.0,
                             latitude = pt.latitude,
                             longitude = pt.longitude,
                             distanceKm = dist[0] / 1000.0,

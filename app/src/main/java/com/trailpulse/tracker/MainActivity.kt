@@ -435,15 +435,12 @@ class MainActivity : AppCompatActivity() {
                 val range = "${timeFmt.format(Date(e.startMs))}–${timeFmt.format(Date(e.endMs))}"
                 val dur = ColorScale.formatDuration(e.durationMin)
                 when {
-                    e.isGap -> String.format(Locale.US, "🔌 %s • %s (%s)
-     %s • %.1f km jump", day, range, dur, e.label ?: "Gap", e.distanceKm)
+                    e.isGap -> String.format(Locale.US, "🔌 %s • %s (%s)\n     %s • %.1f km jump", day, range, dur, e.label ?: "Gap", e.distanceKm)
                     e.isStop -> {
                         val where = e.label ?: String.format(Locale.US, "%.4f, %.4f", e.latitude, e.longitude)
-                        "📍 $day • $range ($dur)
-     $where"
+                        "📍 $day • $range ($dur)\n     $where"
                     }
-                    else -> String.format(Locale.US, "🚌 %s • %s (%s)
-     Transit • %.1f km", day, range, dur, e.distanceKm)
+                    else -> String.format(Locale.US, "🚌 %s • %s (%s)\n     Transit • %.1f km", day, range, dur, e.distanceKm)
                 }
             }
         }
