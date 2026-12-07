@@ -196,13 +196,14 @@
     </com.google.android.material.card.MaterialCardView>
 
     <!-- Recenter Button -->
-    <com.google.android.material.floatingactionbutton.SmallFloatingActionButton
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fabCenter"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="14dp"
         android:layout_marginBottom="10dp"
         android:contentDescription="Center Map"
+        app:fabSize="mini"
         app:backgroundTint="#FFFFFF"
         app:layout_constraintBottom_toTopOf="@id/bottomControls"
         app:layout_constraintEnd_toEndOf="parent"
