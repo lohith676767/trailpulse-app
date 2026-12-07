@@ -75,11 +75,12 @@ object LogExporter {
                     val lat = cols[6].toDoubleOrNull() ?: continue
                     val lon = cols[7].toDoubleOrNull() ?: continue
                     val acc = cols[8].toFloatOrNull() ?: 15f
-                    db.insertRawPoint(lat, lon, acc, firstMs, lastMs)
+                    if (db.insertRawPointIfMissing(lat, lon, acc, firstMs, lastMs)) {
+                        imported++
+                    }
                     if (cols.size >= 10 && cols[9].isNotBlank()) {
                         db.savePlaceName(cols[9].trim(), lat, lon)
                     }
-                    imported++
                 }
             }
         }

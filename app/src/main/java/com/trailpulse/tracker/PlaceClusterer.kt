@@ -15,8 +15,23 @@ data class ClusteredPlace(
         get() = if (visitCount > 0) totalMinutes / visitCount else totalMinutes
 }
 
+data class UnloggedJump(
+    val fromLat: Double,
+    val fromLon: Double,
+    val toLat: Double,
+    val toLon: Double,
+    val startMs: Long,
+    val endMs: Long,
+    val distanceKm: Double,
+    val hadPowerEvent: Boolean
+) {
+    val gapMinutes: Double
+        get() = ((endMs - startMs).coerceAtLeast(0L)) / 60000.0
+}
+
 data class TimelineEntry(
     val isStop: Boolean,
+    val isGap: Boolean,
     val startMs: Long,
     val endMs: Long,
     val durationMin: Double,
@@ -30,12 +45,8 @@ object PlaceClusterer {
     private const val CLUSTER_RADIUS_METERS = 40f
     private const val TRIP_GAP_MS = 30 * 60_000L
     private const val MIN_STOP_MINUTES = 3.0
+    private const val JUMP_MIN_DISTANCE_M = 150f
 
-    /**
-     * Clusters only genuine stops (>= 3 min dwell) into place bubbles,
-     * so high-frequency moving points draw smooth trails without cluttering roads.
-     * Falls back to showing the latest point if no 3-min stop exists yet.
-     */
     fun clusterStops(
         points: List<TrailPoint>,
         namedPlaces: List<NamedPlace>,
@@ -119,9 +130,6 @@ object PlaceClusterer {
         }
     }
 
-    /**
-     * Splits chronological points into separate trip polylines whenever there is a >30 min gap.
-     */
     fun splitIntoTrips(points: List<TrailPoint>): List<List<TrailPoint>> {
         if (points.size < 2) return emptyList()
         val trips = mutableListOf<MutableList<TrailPoint>>()
@@ -141,11 +149,58 @@ object PlaceClusterer {
     }
 
     /**
-     * Builds a human-readable chronological timeline of stops and transit legs for the Log view.
+     * Detects gaps > 30 mins where the phone powered off / tracking stopped at one place
+     * and resumed > 150m away at another place.
      */
+    fun detectUnloggedJumps(points: List<TrailPoint>, powerEvents: List<PowerEvent>): List<UnloggedJump> {
+        if (points.size < 2) return emptyList()
+        val jumps = mutableListOf<UnloggedJump>()
+        val dist = FloatArray(1)
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val gapMs = curr.firstSeenMs - prev.lastSeenMs
+            if (gapMs > TRIP_GAP_MS) {
+                Location.distanceBetween(prev.latitude, prev.longitude, curr.latitude, curr.longitude, dist)
+                if (dist[0] >= JUMP_MIN_DISTANCE_M) {
+                    val hadPower = powerEvents.any { it.timestampMs in prev.lastSeenMs..curr.firstSeenMs }
+                    jumps.add(
+                        UnloggedJump(
+                            fromLat = prev.latitude,
+                            fromLon = prev.longitude,
+                            toLat = curr.latitude,
+                            toLon = curr.longitude,
+                            startMs = prev.lastSeenMs,
+                            endMs = curr.firstSeenMs,
+                            distanceKm = dist[0] / 1000.0,
+                            hadPowerEvent = hadPower
+                        )
+                    )
+                }
+            }
+        }
+        return jumps
+    }
+
+    fun totalTrackedDistanceKm(points: List<TrailPoint>): Double {
+        if (points.size < 2) return 0.0
+        var meters = 0.0
+        val dist = FloatArray(1)
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            if (curr.firstSeenMs - prev.lastSeenMs <= TRIP_GAP_MS) {
+                Location.distanceBetween(prev.latitude, prev.longitude, curr.latitude, curr.longitude, dist)
+                meters += dist[0]
+            }
+        }
+        return meters / 1000.0
+    }
+
     fun buildTimeline(
         points: List<TrailPoint>,
         namedPlaces: List<NamedPlace>,
+        powerEvents: List<PowerEvent>,
         db: LocationDatabase
     ): List<TimelineEntry> {
         if (points.isEmpty()) return emptyList()
@@ -163,6 +218,7 @@ object PlaceClusterer {
                 entries.add(
                     TimelineEntry(
                         isStop = false,
+                        isGap = false,
                         startMs = start.firstSeenMs,
                         endMs = end.lastSeenMs,
                         durationMin = durMin,
@@ -178,12 +234,35 @@ object PlaceClusterer {
             transitDistM = 0.0
         }
 
+        var prevPoint: TrailPoint? = null
         for (pt in points) {
+            if (prevPoint != null && (pt.firstSeenMs - prevPoint.lastSeenMs) > TRIP_GAP_MS) {
+                flushTransit()
+                Location.distanceBetween(prevPoint.latitude, prevPoint.longitude, pt.latitude, pt.longitude, dist)
+                if (dist[0] >= JUMP_MIN_DISTANCE_M) {
+                    val hadPower = powerEvents.any { it.timestampMs in prevPoint!!.lastSeenMs..pt.firstSeenMs }
+                    entries.add(
+                        TimelineEntry(
+                            isStop = false,
+                            isGap = true,
+                            startMs = prevPoint.lastSeenMs,
+                            endMs = pt.firstSeenMs,
+                            durationMin = (pt.firstSeenMs - prevPoint.lastSeenMs) / 60000.0,
+                            latitude = pt.latitude,
+                            longitude = pt.longitude,
+                            distanceKm = dist[0] / 1000.0,
+                            label = if (hadPower) "Phone Off / Rebooted" else "Tracking Gap / Paused"
+                        )
+                    )
+                }
+            }
+
             if (pt.dwellMinutes >= MIN_STOP_MINUTES) {
                 flushTransit()
                 entries.add(
                     TimelineEntry(
                         isStop = true,
+                        isGap = false,
                         startMs = pt.firstSeenMs,
                         endMs = pt.lastSeenMs,
                         durationMin = pt.dwellMinutes,
@@ -199,19 +278,14 @@ object PlaceClusterer {
                     transitLast = pt
                 } else {
                     val prev = transitLast!!
-                    if (pt.firstSeenMs - prev.lastSeenMs > TRIP_GAP_MS) {
-                        flushTransit()
-                        transitStart = pt
-                        transitLast = pt
-                    } else {
-                        Location.distanceBetween(prev.latitude, prev.longitude, pt.latitude, pt.longitude, dist)
-                        transitDistM += dist[0]
-                        transitLast = pt
-                    }
+                    Location.distanceBetween(prev.latitude, prev.longitude, pt.latitude, pt.longitude, dist)
+                    transitDistM += dist[0]
+                    transitLast = pt
                 }
             }
+            prevPoint = pt
         }
         flushTransit()
-        return entries.reversed() // Most recent first
+        return entries.reversed()
     }
 }

@@ -13,13 +13,13 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Top Status + Time-Window Tabs + 6-Tier Log Color Scale -->
+    <!-- Top Status + Time-Window Tabs + Dynamic Relative Log Color Scale -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/topCard"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_margin="12dp"
-        app:cardBackgroundColor="#F2FFFFFF"
+        app:cardBackgroundColor="#F4FFFFFF"
         app:cardCornerRadius="16dp"
         app:cardElevation="6dp"
         app:layout_constraintEnd_toEndOf="parent"
@@ -120,29 +120,14 @@
                     android:textSize="11sp" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
-            <!-- 6-Tier Logarithmic Dwell-Time Color Bar -->
-            <com.google.android.material.card.MaterialCardView
+            <!-- Continuous Relative Gradient Bar -->
+            <View
+                android:id="@+id/gradientLegendBar"
                 android:layout_width="match_parent"
-                android:layout_height="9dp"
-                android:layout_marginTop="8dp"
-                app:cardCornerRadius="5dp"
-                app:cardElevation="0dp"
-                app:strokeWidth="0dp">
+                android:layout_height="10dp"
+                android:layout_marginTop="8dp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:orientation="horizontal">
-
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#2196F3" />
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#00BFA5" />
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#4CAF50" />
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#FFC107" />
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#FF6D00" />
-                    <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#D50000" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
+            <!-- Dynamic Scale Tick Labels -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -150,14 +135,26 @@
                 android:orientation="horizontal">
 
                 <TextView
+                    android:id="@+id/tvTick0"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="&lt;15m"
+                    android:text="3m"
                     android:textColor="#374151"
                     android:textSize="10sp" />
 
                 <TextView
+                    android:id="@+id/tvTick1"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="15m"
+                    android:textColor="#374151"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvTick2"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -167,42 +164,49 @@
                     android:textSize="10sp" />
 
                 <TextView
+                    android:id="@+id/tvTick3"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:gravity="center"
-                    android:text="4h"
+                    android:text="6h"
                     android:textColor="#374151"
                     android:textSize="10sp" />
 
                 <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:text="12h"
-                    android:textColor="#374151"
-                    android:textSize="10sp" />
-
-                <TextView
+                    android:id="@+id/tvTick4"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:gravity="end"
-                    android:text="48h+"
+                    android:text="Max"
                     android:textColor="#374151"
-                    android:textSize="10sp" />
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Tap any bubble to name place • Bubbles = stops ≥3m • Lines = transit"
+                android:text="Relative log scale • Dashed lines = phone-off gaps • Tap bubble twice to name"
                 android:textColor="#6B7280"
                 android:textSize="10sp" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
+
+    <!-- Recenter Button -->
+    <com.google.android.material.floatingactionbutton.SmallFloatingActionButton
+        android:id="@+id/fabCenter"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="10dp"
+        android:contentDescription="Center Map"
+        app:backgroundTint="#FFFFFF"
+        app:layout_constraintBottom_toTopOf="@id/bottomControls"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:srcCompat="@android:drawable/ic_menu_mylocation" />
 
     <!-- Bottom Controls -->
     <com.google.android.material.card.MaterialCardView
@@ -210,7 +214,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_margin="12dp"
-        app:cardBackgroundColor="#F2FFFFFF"
+        app:cardBackgroundColor="#F4FFFFFF"
         app:cardCornerRadius="16dp"
         app:cardElevation="8dp"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -223,7 +227,7 @@
             android:orientation="vertical"
             android:padding="10dp">
 
-            <!-- Row 1: Log + Snap Roads -->
+            <!-- Row 1: Timeline Log + Snap Roads + Hide #1 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -234,24 +238,43 @@
                     android:id="@+id/btnLog"
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="Timeline Log &amp; Export"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="Log &amp; Stats"
                     android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSnapRoads"
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="Snap Roads: OFF"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="Roads: OFF"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnHideTop"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:text="Hide #1: OFF"
                     android:textSize="11sp" />
             </LinearLayout>
 

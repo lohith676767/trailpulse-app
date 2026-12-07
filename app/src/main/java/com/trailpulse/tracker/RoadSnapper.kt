@@ -6,46 +6,76 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object RoadSnapper {
-    private val cache = HashMap<String, List<GeoPoint>>()
+    private const val CHUNK_SIZE = 75
+    private const val CHUNK_OVERLAP = 5
 
     /**
-     * Snaps a trip polyline to OpenStreetMap roads via public OSRM Match API.
-     * Falls back seamlessly to raw GPS points when offline or if matching fails.
+     * High-accuracy OSRM Map Matching:
+     * - Passes per-point GPS accuracy radiuses (15-50m) and Unix timestamps
+     * - Splits long trips into overlapping 75-point chunks so zero corners are lost
+     * - Persists snapped geometry in SQLite so snapped roads remain available offline
      */
-    fun snapTrip(points: List<TrailPoint>): List<GeoPoint> {
+    fun snapTrip(points: List<TrailPoint>, db: LocationDatabase): List<GeoPoint> {
         val raw = points.map { GeoPoint(it.latitude, it.longitude) }
         if (points.size < 2) return raw
 
-        val key = "${points.first().id}_${points.last().id}_${points.size}"
-        cache[key]?.let { return it }
+        val key = "v3_${points.first().id}_${points.last().id}_${points.size}"
+        db.getSnappedTrip(key)?.let { return it }
 
-        // OSRM public server accepts up to 100 coordinates per request
-        val sampled = if (points.size > 80) {
-            val step = (points.size - 1).toDouble() / 79.0
-            (0 until 80).map { points[(it * step).toInt()] }
-        } else {
-            points
+        val fullSnapped = mutableListOf<GeoPoint>()
+        var startIdx = 0
+        while (startIdx < points.size) {
+            val endIdx = (startIdx + CHUNK_SIZE).coerceAtMost(points.size)
+            val chunk = points.subList(startIdx, endIdx)
+            val snappedChunk = snapChunk(chunk) ?: chunk.map { GeoPoint(it.latitude, it.longitude) }
+            if (fullSnapped.isEmpty()) {
+                fullSnapped.addAll(snappedChunk)
+            } else {
+                // Drop first point to avoid duplicate seam
+                fullSnapped.addAll(snappedChunk.drop(1))
+            }
+            if (endIdx >= points.size) break
+            startIdx = endIdx - CHUNK_OVERLAP
         }
 
+        if (fullSnapped.size >= 2) {
+            db.saveSnappedTrip(key, fullSnapped)
+            return fullSnapped
+        }
+        return raw
+    }
+
+    private fun snapChunk(chunk: List<TrailPoint>): List<GeoPoint>? {
+        if (chunk.size < 2) return null
         return try {
-            val coords = sampled.joinToString(";") { "${it.longitude},${it.latitude}" }
-            val url = URL("https://router.project-osrm.org/match/v1/driving/$coords?geometries=geojson&overview=full")
+            val coords = chunk.joinToString(";") { "${it.longitude},${it.latitude}" }
+            val radiuses = chunk.joinToString(";") {
+                it.accuracy.coerceIn(15f, 50f).toInt().toString()
+            }
+            val timestamps = chunk.joinToString(";") {
+                (it.firstSeenMs / 1000L).toString()
+            }
+            val url = URL(
+                "https://router.project-osrm.org/match/v1/driving/$coords" +
+                        "?geometries=geojson&overview=full&tidy=true&gaps=split" +
+                        "&radiuses=$radiuses&timestamps=$timestamps"
+            )
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
+                connectTimeout = 6000
+                readTimeout = 6000
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "TrailPulseAndroid/1.2")
+                setRequestProperty("User-Agent", "TrailPulseAndroid/1.3")
             }
             if (conn.responseCode != 200) {
                 conn.disconnect()
-                return raw
+                return null
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
 
             val json = JSONObject(body)
-            val matchings = json.optJSONArray("matchings") ?: return raw
-            if (matchings.length() == 0) return raw
+            val matchings = json.optJSONArray("matchings") ?: return null
+            if (matchings.length() == 0) return null
 
             val snapped = mutableListOf<GeoPoint>()
             for (i in 0 until matchings.length()) {
@@ -56,12 +86,9 @@ object RoadSnapper {
                     snapped.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
                 }
             }
-            if (snapped.size >= 2) {
-                cache[key] = snapped
-                snapped
-            } else raw
+            if (snapped.size >= 2) snapped else null
         } catch (_: Exception) {
-            raw
+            null
         }
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.location.Location
+import org.osmdroid.util.GeoPoint
 
 data class TrailPoint(
     val id: Long,
@@ -26,13 +27,19 @@ data class NamedPlace(
     val radiusMeters: Float
 )
 
+data class PowerEvent(
+    val id: Long,
+    val eventType: String,
+    val timestampMs: Long
+)
+
 class LocationDatabase(context: Context) :
-    SQLiteOpenHelper(context, "trailpulse.db", null, 2) {
+    SQLiteOpenHelper(context, "trailpulse.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
-            CREATE TABLE trail_points (
+            CREATE TABLE IF NOT EXISTS trail_points (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 latitude REAL NOT NULL,
                 longitude REAL NOT NULL,
@@ -42,16 +49,21 @@ class LocationDatabase(context: Context) :
             )
             """.trimIndent()
         )
-        createNamedPlacesTable(db)
+        createV2Tables(db)
+        createV3Tables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Non-destructive migrations only: all existing trail_points remain untouched!
         if (oldVersion < 2) {
-            createNamedPlacesTable(db)
+            createV2Tables(db)
+        }
+        if (oldVersion < 3) {
+            createV3Tables(db)
         }
     }
 
-    private fun createNamedPlacesTable(db: SQLiteDatabase) {
+    private fun createV2Tables(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS named_places (
@@ -60,6 +72,27 @@ class LocationDatabase(context: Context) :
                 latitude REAL NOT NULL,
                 longitude REAL NOT NULL,
                 radius_m REAL NOT NULL DEFAULT 60.0
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createV3Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS power_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS snapped_trips (
+                trip_key TEXT PRIMARY KEY,
+                coords_str TEXT NOT NULL,
+                created_ms INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -97,7 +130,13 @@ class LocationDatabase(context: Context) :
     }
 
     @Synchronized
-    fun insertRawPoint(lat: Double, lon: Double, accuracy: Float, firstSeenMs: Long, lastSeenMs: Long) {
+    fun insertRawPointIfMissing(lat: Double, lon: Double, accuracy: Float, firstSeenMs: Long, lastSeenMs: Long): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT id FROM trail_points WHERE first_seen_ms = ? LIMIT 1",
+            arrayOf(firstSeenMs.toString())
+        ).use { c ->
+            if (c.moveToFirst()) return false
+        }
         val cv = ContentValues().apply {
             put("latitude", lat)
             put("longitude", lon)
@@ -106,6 +145,63 @@ class LocationDatabase(context: Context) :
             put("last_seen_ms", lastSeenMs)
         }
         writableDatabase.insert("trail_points", null, cv)
+        return true
+    }
+
+    @Synchronized
+    fun recordPowerEvent(eventType: String, nowMs: Long) {
+        val cv = ContentValues().apply {
+            put("event_type", eventType)
+            put("timestamp_ms", nowMs)
+        }
+        writableDatabase.insert("power_events", null, cv)
+    }
+
+    @Synchronized
+    fun getPowerEventsSince(sinceMs: Long): List<PowerEvent> {
+        val out = mutableListOf<PowerEvent>()
+        readableDatabase.rawQuery(
+            "SELECT id, event_type, timestamp_ms FROM power_events WHERE timestamp_ms >= ? ORDER BY timestamp_ms ASC",
+            arrayOf(sinceMs.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(PowerEvent(c.getLong(0), c.getString(1), c.getLong(2)))
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun getSnappedTrip(tripKey: String): List<GeoPoint>? {
+        readableDatabase.rawQuery(
+            "SELECT coords_str FROM snapped_trips WHERE trip_key = ? LIMIT 1",
+            arrayOf(tripKey)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val raw = c.getString(0)
+                val pts = raw.split(";").mapNotNull { token ->
+                    val parts = token.split(",")
+                    if (parts.size == 2) {
+                        val lat = parts[0].toDoubleOrNull()
+                        val lon = parts[1].toDoubleOrNull()
+                        if (lat != null && lon != null) GeoPoint(lat, lon) else null
+                    } else null
+                }
+                if (pts.size >= 2) return pts
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun saveSnappedTrip(tripKey: String, pts: List<GeoPoint>) {
+        val serialized = pts.joinToString(";") { "${it.latitude},${it.longitude}" }
+        val cv = ContentValues().apply {
+            put("trip_key", tripKey)
+            put("coords_str", serialized)
+            put("created_ms", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("snapped_trips", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     @Synchronized

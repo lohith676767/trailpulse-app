@@ -1,32 +1,45 @@
 package com.trailpulse.tracker
 
 import android.graphics.Color
+import kotlin.math.exp
 import kotlin.math.ln
 
 object ColorScale {
-    private val breakpointsMin = doubleArrayOf(0.0, 15.0, 60.0, 240.0, 720.0, 2880.0)
-    private val stopColors = intArrayOf(
-        Color.parseColor("#2196F3"), // Blue: <15m
-        Color.parseColor("#00BFA5"), // Teal: 15m-1h (45m class)
-        Color.parseColor("#4CAF50"), // Green: 1h-4h (movie / outing)
-        Color.parseColor("#FFC107"), // Amber: 4h-12h (college day)
-        Color.parseColor("#FF6D00"), // Orange: 12h-48h (overnight / weekend)
-        Color.parseColor("#D50000")  // Deep Red: 48h+ (home / multi-day trip)
+    val spectrumColors = intArrayOf(
+        Color.parseColor("#2196F3"), // Blue (lowest relative dwell)
+        Color.parseColor("#00BFA5"), // Teal
+        Color.parseColor("#4CAF50"), // Green
+        Color.parseColor("#FFC107"), // Amber
+        Color.parseColor("#FF6D00"), // Orange
+        Color.parseColor("#D50000")  // Deep Red (highest relative dwell)
     )
 
-    fun colorForDwellMinutes(minutes: Double): Int {
-        if (minutes <= breakpointsMin.first()) return stopColors.first()
-        if (minutes >= breakpointsMin.last()) return stopColors.last()
-        for (i in 0 until breakpointsMin.size - 1) {
-            val lo = breakpointsMin[i]
-            val hi = breakpointsMin[i + 1]
-            if (minutes in lo..hi) {
-                val frac = ((ln(minutes + 1.0) - ln(lo + 1.0)) /
-                        (ln(hi + 1.0) - ln(lo + 1.0))).toFloat().coerceIn(0f, 1f)
-                return lerpColor(stopColors[i], stopColors[i + 1], frac)
-            }
+    /**
+     * Continuous relative logarithmic color mapping across [minMinutes, maxMinutes].
+     * Adapts automatically whether maxMinutes is 45m (Today) or 500h (All-Time).
+     */
+    fun colorForRelativeMinutes(minutes: Double, minMinutes: Double, maxMinutes: Double): Int {
+        val lo = ln(minMinutes.coerceAtLeast(1.0) + 1.0)
+        val hi = ln(maxMinutes.coerceAtLeast(minMinutes + 1.0) + 1.0)
+        val cur = ln(minutes.coerceAtLeast(1.0) + 1.0)
+        val frac = ((cur - lo) / (hi - lo)).toFloat().coerceIn(0f, 1f)
+
+        val scaled = frac * (spectrumColors.size - 1)
+        val idx = scaled.toInt().coerceAtMost(spectrumColors.size - 2)
+        val localT = (scaled - idx).coerceIn(0f, 1f)
+        return lerpColor(spectrumColors[idx], spectrumColors[idx + 1], localT)
+    }
+
+    /**
+     * Returns 5 evenly spaced logarithmic tick labels for the legend bar.
+     */
+    fun tickLabels(minMinutes: Double, maxMinutes: Double): List<String> {
+        val lo = ln(minMinutes.coerceAtLeast(1.0) + 1.0)
+        val hi = ln(maxMinutes.coerceAtLeast(minMinutes + 1.0) + 1.0)
+        return listOf(0.0, 0.25, 0.50, 0.75, 1.0).map { p ->
+            val v = exp(lo + (hi - lo) * p) - 1.0
+            formatDuration(v)
         }
-        return stopColors.last()
     }
 
     fun formatDuration(minutes: Double): String {
@@ -35,6 +48,7 @@ object ColorScale {
         val hours = (totalMin % 1440) / 60
         val mins = totalMin % 60
         return when {
+            days >= 7 -> "${days}d"
             days > 0 -> "${days}d ${hours}h"
             hours > 0 && mins > 0 -> "${hours}h ${mins}m"
             hours > 0 -> "${hours}h"

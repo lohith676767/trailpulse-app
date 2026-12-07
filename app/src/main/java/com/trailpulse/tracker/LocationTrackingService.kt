@@ -54,7 +54,6 @@ class LocationTrackingService : Service() {
 
     private val motionListener = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent?) {
-            // Instant wakeup the moment the user starts moving from a stop
             if (Prefs.isTrackingEnabled(this@LocationTrackingService) &&
                 !Prefs.isFrozen(this@LocationTrackingService) &&
                 currentIntervalMs == INTERVAL_STILL_MS
@@ -158,7 +157,6 @@ class LocationTrackingService : Service() {
         val nowMs = System.currentTimeMillis()
         val prev = lastRawLoc
 
-        // Outlier / teleport spike filter (> 55 m/s ~ 200 km/h)
         if (prev != null) {
             val dtSec = ((nowMs - prev.time).coerceAtLeast(1000L)) / 1000.0
             val distM = prev.distanceTo(loc)
@@ -178,7 +176,6 @@ class LocationTrackingService : Service() {
 
         val distFromPrev = prev?.distanceTo(loc) ?: 999f
 
-        // Adaptive interval selection
         val nextInterval: Long
         val modeLabel: String
         when {
@@ -196,7 +193,6 @@ class LocationTrackingService : Service() {
             }
         }
 
-        // Bearing / corner detection: while moving fast, save immediately on >= 20 deg turn or >= 75m
         val turnedCorner = if (loc.hasBearing() && lastSavedBearing >= 0f && speedMps >= 1.5f) {
             val diff = abs(loc.bearing - lastSavedBearing)
             val angle = if (diff > 180f) 360f - diff else diff
@@ -206,7 +202,7 @@ class LocationTrackingService : Service() {
         val shouldRecord = (nextInterval == INTERVAL_STILL_MS) ||
                 (prev == null) ||
                 turnedCorner ||
-                distFromPrev >= 75f ||
+                distFromPrev >= 65f ||
                 (nextInterval == INTERVAL_WALK_MS && distFromPrev >= 25f)
 
         if (shouldRecord) {
